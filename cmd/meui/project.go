@@ -20,8 +20,8 @@ const (
 	// a project may of course upgrade by editing its go.mod.
 	meuiVersion        = "v0.5.6"
 	meuiGLVersion      = "v0.3.8"
-	meuiMobileVersion  = "v0.3.4"
-	meuiAndroidVersion = "v0.1.4"
+	meuiMobileVersion  = "v0.3.5"
+	meuiAndroidVersion = "v0.1.5"
 )
 
 //go:embed templates

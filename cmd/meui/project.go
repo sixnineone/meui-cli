@@ -18,10 +18,10 @@ const (
 
 	// Versions written into a new project. Bump these when the CLI is released;
 	// a project may of course upgrade by editing its go.mod.
-	meuiVersion        = "v0.5.5"
-	meuiGLVersion      = "v0.3.6"
-	meuiMobileVersion  = "v0.3.3"
-	meuiAndroidVersion = "v0.1.3"
+	meuiVersion        = "v0.5.6"
+	meuiGLVersion      = "v0.3.7"
+	meuiMobileVersion  = "v0.3.4"
+	meuiAndroidVersion = "v0.1.4"
 )
 
 //go:embed templates

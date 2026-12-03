@@ -18,7 +18,7 @@ const (
 
 	// Versions written into a new project. Bump these when the CLI is released;
 	// a project may of course upgrade by editing its go.mod.
-	meuiVersion        = "v0.4.4"
+	meuiVersion        = "v0.5.0"
 	meuiGLVersion      = "v0.3.0"
 	meuiMobileVersion  = "v0.3.0"
 	meuiAndroidVersion = "v0.1.0"

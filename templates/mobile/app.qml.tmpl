@@ -1,0 +1,39 @@
+Window {
+  width: 360
+  height: 640
+  title: "{{.Title}}"
+
+  MobileShell {
+    id: shell
+    title: "{{.Title}}"
+    style: "auto"
+
+    MobilePage {
+      title: "Home"
+      label: "Home"
+      icon: "grid"
+
+      Panel {
+        anchors.fill: parent
+        color: "background"
+
+        Label {
+          x: 20
+          y: 24
+          text: "{{.Title}}"
+          font.pixelSize: 30
+          font.weight: 700
+          color: "text"
+        }
+
+        Label {
+          x: 20
+          y: 68
+          text: "Edit resources/app.qml to start."
+          font.pixelSize: 13
+          color: "secondary"
+        }
+      }
+    }
+  }
+}

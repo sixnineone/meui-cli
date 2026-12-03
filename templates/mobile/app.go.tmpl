@@ -1,0 +1,29 @@
+package main
+
+import (
+	"embed"
+	"fmt"
+
+	"github.com/sixnineone/meui-mobile"
+	"github.com/sixnineone/meui/resources"
+	"github.com/sixnineone/meui/view"
+)
+
+//go:embed all:resources
+var appFS embed.FS
+
+func loadScene(preset string, width, height int) (*view.Scene, *mobile.Shell, error) {
+	bundle := resources.Default()
+	if err := bundle.Mount("res", appFS, "resources"); err != nil {
+		return nil, nil, fmt.Errorf("mount resources: %w", err)
+	}
+	scene, err := view.LoadBundle(bundle, "res://app.qml", preset, width, height)
+	if err != nil {
+		return nil, nil, err
+	}
+	shell, ok := scene.Get("shell").(*mobile.Shell)
+	if !ok {
+		return nil, nil, fmt.Errorf("resources/app.qml has no MobileShell with id \"shell\"")
+	}
+	return scene, shell, nil
+}

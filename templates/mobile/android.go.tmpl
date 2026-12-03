@@ -1,0 +1,71 @@
+//go:build android
+
+package main
+
+/*
+#include <stdlib.h>
+*/
+import "C"
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/sixnineone/meui"
+	"github.com/sixnineone/meui-android"
+	"github.com/sixnineone/meui-mobile"
+	"github.com/sixnineone/meui/graphics"
+	"github.com/sixnineone/meui/platform"
+	"github.com/sixnineone/meui/theme"
+)
+
+// SDL_main is the entry point SDLActivity looks up in libmain.so. SDL calls it
+// on its own thread after libSDL3.so and this library have been loaded.
+//
+//export SDL_main
+func SDL_main(argc C.int, argv **C.char) C.int {
+	return C.int(run())
+}
+
+// main exists because -buildmode=c-shared requires a main package with a main
+// function; SDL never calls it.
+func main() {}
+
+func run() int {
+	scene, shell, err := loadScene("android-light", 360, 640)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: %v\n", err)
+		return 1
+	}
+	shell.SetStyle(mobile.Android)
+	root, ok := scene.Root.(*meui.Window)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: root is %T, want *meui.Window\n", scene.Root)
+		return 1
+	}
+
+	backend := android.NewApp()
+	app := meui.NewApp(backend, meui.AppOptions{Title: "{{.Title}}"})
+	wnd, err := app.AddWindow(root, meui.WindowOptions{
+		NoChrome: true,
+		Title:    "{{.Title}}",
+		Size:     graphics.NewSize(360, 640),
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: add window: %v\n", err)
+		return 1
+	}
+	if bg, ok := wnd.(interface{ SetBackgroundColor(graphics.Color) }); ok {
+		bg.SetBackgroundColor(theme.DefaultTheme.Background)
+	}
+	if bars, ok := backend.SystemBars(); ok {
+		bars.SetEdgeToEdge(true)
+		bars.SetAppearance(platform.BarAppearanceLight)
+	}
+	shell.Bind(wnd, root, mobile.NewServices(backend))
+	if err := app.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: run: %v\n", err)
+		return 1
+	}
+	return 0
+}

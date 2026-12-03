@@ -1,0 +1,20 @@
+# {{.Title}}
+
+A MeUI project created with `meui new`.
+
+```sh
+meui run                 # desktop development loop
+meui build               # dist/{{.Name}}
+meui bundle              # dist/{{.Name}}-{{.Version}}-assets.zip
+{{- if .Mobile}}
+meui apk                 # dist/{{.Name}}.apk (arm64 by default)
+{{- end}}
+```
+
+The scene is `resources/app.qml` and its assets live beside it. They are embedded
+with `//go:embed all:resources` and loaded at `res://app.qml`; add a file under
+`resources/` and it is in the next build without a code change.
+
+`meui.json` holds the project name, module, version, output directory and Android
+identity. Use `meui info` to print the resolved configuration and `meui doctor`
+to check the local toolchains.

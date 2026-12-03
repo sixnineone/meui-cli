@@ -1,0 +1,27 @@
+Window {
+  width: 1000
+  height: 700
+  title: "{{.Title}}"
+
+  Panel {
+    anchors.fill: parent
+    color: "background"
+
+    Label {
+      x: 48
+      y: 44
+      text: "{{.Title}}"
+      font.pixelSize: 30
+      font.weight: 700
+      color: "text"
+    }
+
+    Label {
+      x: 48
+      y: 92
+      text: "Edit resources/app.qml, then run meui build."
+      font.pixelSize: 13
+      color: "secondary"
+    }
+  }
+}

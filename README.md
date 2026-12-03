@@ -1,0 +1,133 @@
+# meui — project manager
+
+`meui` is the lifecycle tool for MeUI applications: create a project, run it,
+build a desktop binary, bundle its assets and package an Android APK.
+
+```sh
+go install github.com/sixnineone/meui-cli@latest
+meui help
+```
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `meui new <dir>` | create a project (`--ui desktop` or `--ui mobile`) |
+| `meui start <dir>` | alias for `new` |
+| `meui run [-- args]` | `go run .` in the current project |
+| `meui build` | build a desktop binary into `dist/` |
+| `meui bundle` | zip the asset directory into `dist/` with a checksum manifest |
+| `meui apk` | package an Android APK (no Gradle) |
+| `meui doctor` | check Go, project config and the Android toolchain |
+| `meui info` | print the resolved project configuration |
+| `meui clean` | remove `dist/` and Android work files |
+
+Run from a project directory or any subdirectory: commands walk up to the nearest
+`meui.json`.
+
+## Project layout
+
+```text
+myapp/
+  meui.json            name, title, module, version, UI, assets, Android identity
+  go.mod
+  main.go              desktop bootstrap
+  android.go           Android bootstrap (mobile template only)
+  app.go               shared scene loader (mobile template only)
+  resources/
+    app.qml            scene loaded as res://app.qml
+  README.md
+```
+
+`//go:embed all:resources` picks up every asset on each build. `meui bundle`
+packages the same directory for distribution or external mounts; assets do not
+need a second build step.
+
+## Flags
+
+`meui new`:
+
+```text
+--ui desktop|mobile       template (default desktop)
+--module <path>           Go module path (default example.com/<name>)
+--title <text>            window title
+--version <semver>        application version (default 0.1.0)
+--android-package <id>    Android application id
+--preset <name>           default theme preset
+--no-tidy                 skip go mod tidy
+```
+
+`meui build`:
+
+```text
+-o <path>                 output path
+-os <goos>                target OS (default host)
+-arch <goarch>            target architecture (default host)
+-dev                      keep debug information
+-tags <tags>              build tags
+-cgo                      enable cgo (desktop toolkit is cgo-free)
+```
+
+`meui bundle`:
+
+```text
+-o <path>                 output zip
+-no-manifest              omit manifest.json
+```
+
+`meui apk`:
+
+```text
+-abi arm64-v8a|x86_64     ABI, or comma-separated list (default meui.json)
+-o <path>                 output APK (default dist/<name>.apk)
+-sdk <dir>                Android SDK
+-ndk <dir>                Android NDK
+-sdl <dir>                SDL3 source tree
+-java <dir|javac>         JDK home or javac
+-build-tools <dir>        build-tools directory
+-debug[=false]            mark the APK debuggable (default true)
+-keep                     keep the intermediate Android work directory
+-v                        print external commands
+-keystore / -ks-pass / -key-alias / -key-pass
+```
+
+## Android prerequisites
+
+`meui apk` uses the same Gradle-free pipeline as the MeUI Android host:
+`javac`, `d8`, `aapt`, `zipalign`, `apksigner`, the NDK compiler and SDL3's
+Android source/library. It needs:
+
+- Android SDK with platform `android-35`, build-tools and an NDK
+- SDL3 source with `android-project/` Java and `build-android-<abi>/libSDL3.so`
+- JDK 17+ (`javac` and `keytool`)
+
+The tool reads `ANDROID_SDK`/`ANDROID_HOME`, `ANDROID_NDK`, `SDL3_SRC`, and
+`JAVA_HOME`; every one can be overridden by a flag. `meui doctor` reports the
+resolved paths.
+
+```sh
+export ANDROID_SDK="$HOME/Android/Sdk"
+export ANDROID_NDK="$ANDROID_SDK/ndk/27.0.12077973"
+export SDL3_SRC="$HOME/src/SDL3"
+export JAVA_HOME="/path/to/jdk"
+
+meui doctor
+meui apk --abi arm64-v8a
+```
+
+The first build creates `~/.android/debug.keystore` if it does not exist. A
+release keystore can be supplied with `-keystore`, `-ks-pass`, `-key-alias` and
+`-key-pass`.
+
+## Templates
+
+- **desktop** — `Window` + `Panel` + labels, cgo-free SDL3 window.
+- **mobile** — `MobileShell`/`MobilePage` from
+  [`meui-mobile`](https://github.com/sixnineone/meui-mobile), a desktop runner,
+  an Android `SDL_main` entry point and the APK build path.
+
+Both templates take `-shot` on desktop for a headless render:
+
+```sh
+go run . -shot /tmp/app.png
+```

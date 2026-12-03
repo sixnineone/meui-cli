@@ -1,0 +1,65 @@
+//go:build !android
+
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/sixnineone/meui"
+	"github.com/sixnineone/meui-gl/sdl3"
+	"github.com/sixnineone/meui-mobile"
+	"github.com/sixnineone/meui/graphics"
+)
+
+func main() {
+	shot := flag.String("shot", "", "render one frame to this PNG and exit")
+	uiFlag := flag.String("ui", "auto", "idiom: android, ios or auto")
+	dark := flag.Bool("dark", false, "use the platform's dark preset")
+	preset := flag.String("preset", "", "theme preset (default: <ui>-<light|dark>)")
+	width := flag.Int("w", 360, "window width")
+	height := flag.Int("h", 640, "window height")
+	flag.Parse()
+
+	style := mobile.ParseStyle(*uiFlag).Resolve()
+	p := *preset
+	if p == "" {
+		p = mobile.Preset(style, *dark)
+	}
+	scene, shell, err := loadScene(p, *width, *height)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: %v\n", err)
+		os.Exit(1)
+	}
+	shell.SetStyle(style)
+	if *shot != "" {
+		if err := scene.Shot(*width, *height, *shot); err != nil {
+			fmt.Fprintf(os.Stderr, "{{.Name}}: shot: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("{{.Name}}: wrote %s\n", *shot)
+		return
+	}
+
+	root, ok := scene.Root.(*meui.Window)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: root is %T, want *meui.Window\n", scene.Root)
+		os.Exit(1)
+	}
+	backend := sdl3.NewApp()
+	app := meui.NewApp(backend, meui.AppOptions{Title: "{{.Title}}"})
+	wnd, err := app.AddWindow(root, meui.WindowOptions{
+		Title: "{{.Title}}",
+		Size:  graphics.NewSize(float32(*width), float32(*height)),
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: add window: %v\n", err)
+		os.Exit(1)
+	}
+	shell.Bind(wnd, root, mobile.NewServices(backend))
+	if err := app.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: run: %v\n", err)
+		os.Exit(1)
+	}
+}

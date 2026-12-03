@@ -1,0 +1,62 @@
+package main
+
+import (
+	"embed"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/sixnineone/meui"
+	"github.com/sixnineone/meui-gl/sdl3"
+	"github.com/sixnineone/meui/graphics"
+	"github.com/sixnineone/meui/resources"
+	"github.com/sixnineone/meui/view"
+)
+
+//go:embed all:resources
+var appFS embed.FS
+
+func main() {
+	shot := flag.String("shot", "", "render one frame to this PNG and exit")
+	preset := flag.String("preset", "{{.Preset}}", "theme preset")
+	width := flag.Int("w", 1000, "window width")
+	height := flag.Int("h", 700, "window height")
+	flag.Parse()
+
+	bundle := resources.Default()
+	if err := bundle.Mount("res", appFS, "resources"); err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: mount: %v\n", err)
+		os.Exit(1)
+	}
+	scene, err := view.LoadBundle(bundle, "res://app.qml", *preset, *width, *height)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: %v\n", err)
+		os.Exit(1)
+	}
+	if *shot != "" {
+		if err := scene.Shot(*width, *height, *shot); err != nil {
+			fmt.Fprintf(os.Stderr, "{{.Name}}: shot: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("{{.Name}}: wrote %s\n", *shot)
+		return
+	}
+
+	root, ok := scene.Root.(*meui.Window)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: root is %T, want *meui.Window\n", scene.Root)
+		os.Exit(1)
+	}
+	app := meui.NewApp(sdl3.NewApp(), meui.AppOptions{Title: "{{.Title}}"})
+	if _, err := app.AddWindow(root, meui.WindowOptions{
+		Title: "{{.Title}}",
+		Size:  graphics.NewSize(float32(*width), float32(*height)),
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: add window: %v\n", err)
+		os.Exit(1)
+	}
+	if err := app.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "{{.Name}}: run: %v\n", err)
+		os.Exit(1)
+	}
+}

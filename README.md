@@ -4,7 +4,7 @@
 build a desktop binary, bundle its assets and package an Android APK.
 
 ```sh
-go install github.com/sixnineone/meui-cli@latest
+go install github.com/sixnineone/meui-cli/cmd/meui@latest
 meui help
 ```
 

@@ -3,7 +3,7 @@
 //
 // Install it with:
 //
-//	go install github.com/sixnineone/meui-cli@latest
+//	go install github.com/sixnineone/meui-cli/cmd/meui@latest
 package main
 
 import (

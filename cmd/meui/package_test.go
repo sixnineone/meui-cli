@@ -2,10 +2,13 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,4 +61,88 @@ func TestWriteLinuxPackage(t *testing.T) {
 	if got["demo/demo"] != 0o755 {
 		t.Fatalf("binary mode = %o, want 755", got["demo/demo"])
 	}
+}
+
+func TestWriteDebPackage(t *testing.T) {
+	dir := t.TempDir()
+	p := &Project{Root: dir, Config: Config{Name: "demo", Title: "Demo", Version: "1.2.3", Assets: "resources"}}
+	if err := os.MkdirAll(p.AssetsPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.AssetsPath(), "app.qml"), []byte("Window {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "demo-bin")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "demo.deb")
+	if err := writeDebPackage(p, bin, out, "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(blob, []byte("!<arch>\n")) {
+		t.Fatal("not an ar archive")
+	}
+	members := map[string][]byte{}
+	for off := 8; off+60 <= len(blob); {
+		h := blob[off : off+60]
+		name := strings.TrimSuffix(strings.TrimSpace(string(h[0:16])), "/")
+		size := 0
+		fmt.Sscanf(strings.TrimSpace(string(h[48:58])), "%d", &size)
+		off += 60
+		if off+size > len(blob) {
+			t.Fatalf("member %s overruns archive", name)
+		}
+		members[name] = blob[off : off+size]
+		off += size
+		if size%2 != 0 {
+			off++
+		}
+	}
+	for _, name := range []string{"debian-binary", "control.tar.gz", "data.tar.gz"} {
+		if _, ok := members[name]; !ok {
+			t.Fatalf("missing ar member %q", name)
+		}
+	}
+	if got := string(members["debian-binary"]); got != "2.0\n" {
+		t.Fatalf("debian-binary = %q", got)
+	}
+	control := readTarGz(t, members["control.tar.gz"])
+	if !strings.Contains(string(control["./control"]), "Package: demo") {
+		t.Fatalf("control = %q", control["./control"])
+	}
+	data := readTarGz(t, members["data.tar.gz"])
+	for _, name := range []string{"./usr/bin/demo", "./usr/share/applications/demo.desktop", "./usr/share/demo/resources/app.qml"} {
+		if _, ok := data[name]; !ok {
+			t.Fatalf("missing %q in %v", name, data)
+		}
+	}
+}
+
+func readTarGz(t *testing.T, b []byte) map[string][]byte {
+	t.Helper()
+	gz, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	out := map[string][]byte{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			data, _ := io.ReadAll(tr)
+			out[h.Name] = data
+		}
+	}
+	return out
 }

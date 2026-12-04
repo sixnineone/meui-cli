@@ -12,13 +12,14 @@ import (
 	"time"
 )
 
-// cmdPackage builds a portable Linux tarball: the binary, its resources and a
-// .desktop file. It deliberately does not claim DEB/RPM/AppImage support yet;
-// those need distro-specific metadata and signing.
+// cmdPackage builds a portable Linux tarball or a Debian binary package: the
+// binary, its resources and a .desktop file. RPM/AppImage and signing remain
+// separate work.
 func cmdPackage(args []string) error {
 	fs := newFlagSet("package")
-	output := fs.String("o", "", "output tarball (default <output>/<name>-<version>-linux-<arch>.tar.gz)")
+	output := fs.String("o", "", "output package (default <name>-<version>-linux-<arch>.<ext>)")
 	arch := fs.String("arch", runtime.GOARCH, "target architecture")
+	format := fs.String("format", "tar", "package format: tar or deb")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -29,9 +30,16 @@ func cmdPackage(args []string) error {
 	if p.UI == "mobile" {
 		return fmt.Errorf("package currently supports desktop projects; use `meui apk` for Android")
 	}
+	if *format != "tar" && *format != "deb" {
+		return fmt.Errorf("package: unknown format %q (tar or deb)", *format)
+	}
+	ext := ".tar.gz"
+	if *format == "deb" {
+		ext = ".deb"
+	}
 	out := *output
 	if out == "" {
-		out = filepath.Join(p.OutputPath(), fmt.Sprintf("%s-%s-linux-%s.tar.gz", p.Name, packageVersion(p), *arch))
+		out = filepath.Join(p.OutputPath(), fmt.Sprintf("%s-%s-linux-%s%s", p.Name, packageVersion(p), *arch, ext))
 	}
 	if !filepath.IsAbs(out) {
 		out = filepath.Join(p.Root, out)
@@ -45,7 +53,11 @@ func cmdPackage(args []string) error {
 	if err := cmdBuild([]string{"-o", bin, "-os", "linux", "-arch", *arch}); err != nil {
 		return fmt.Errorf("build for packaging: %w", err)
 	}
-	if err := writeLinuxPackage(p, bin, out); err != nil {
+	if *format == "deb" {
+		if err := writeDebPackage(p, bin, out, *arch); err != nil {
+			return err
+		}
+	} else if err := writeLinuxPackage(p, bin, out); err != nil {
 		return err
 	}
 	st, _ := os.Stat(out)

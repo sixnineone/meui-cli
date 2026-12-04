@@ -18,7 +18,7 @@ meui help
 | `meui run [-- args]` | `go run .` in the current project |
 | `meui build` | build a desktop binary into `dist/` |
 | `meui bundle` | zip the asset directory into `dist/` with a checksum manifest |
-| `meui package` | build a portable Linux `.tar.gz` with binary, assets and `.desktop` file |
+| `meui package` | build a Linux `.tar.gz` or Debian `.deb` with binary, assets and `.desktop` file |
 | `meui apk` | package an Android APK (no Gradle) |
 | `meui doctor` | check Go, project config and the Android toolchain |
 | `meui info` | print the resolved project configuration |
@@ -80,13 +80,15 @@ need a second build step.
 `meui package`:
 
 ```text
--o <path>                 output tarball
+-o <path>                 output package
 -arch <goarch>            target architecture (default host)
+-format tar|deb           package format (default tar)
 ```
 
-The package is deliberately portable rather than distro-specific: `<name>/<name>`,
-`<name>/resources/`, `<name>/<name>.desktop` and a README. DEB/RPM/AppImage and
-installer signing are tracked separately.
+The tarball is portable: `<name>/<name>`, `<name>/resources/`,
+`<name>/<name>.desktop` and a README. `-format deb` produces a Debian binary
+package with `/usr/bin/<name>`, `/usr/share/<name>/resources` and a desktop
+entry. Both are unsigned; RPM/AppImage and signing are tracked separately.
 
 `meui apk`:
 

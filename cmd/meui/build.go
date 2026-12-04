@@ -18,6 +18,7 @@ import (
 
 func cmdRun(args []string) error {
 	fs := newFlagSet("run")
+	watch := fs.Bool("watch", false, "restart when Go/QML/resource files change (live reload)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -27,6 +28,9 @@ func cmdRun(args []string) error {
 	}
 	runArgs := []string{"run", "."}
 	runArgs = append(runArgs, fs.Args()...)
+	if *watch {
+		return runWatch(p, runArgs)
+	}
 	cmd := exec.Command("go", runArgs...)
 	cmd.Dir = p.Root
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

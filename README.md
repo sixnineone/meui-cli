@@ -15,7 +15,7 @@ meui help
 |---|---|
 | `meui new <dir>` | create a project (`--ui desktop` or `--ui mobile`) |
 | `meui start <dir>` | alias for `new` |
-| `meui run [-- args]` | `go run .` in the current project |
+| `meui run [-- args]` | `go run .` in the current project; `--watch` restarts on changes |
 | `meui build` | build a desktop binary into `dist/` |
 | `meui bundle` | zip the asset directory into `dist/` with a checksum manifest |
 | `meui package` | build a Linux `.tar.gz` or Debian `.deb` with binary, assets and `.desktop` file |
@@ -58,6 +58,14 @@ need a second build step.
 --preset <name>           default theme preset
 --no-tidy                 skip go mod tidy
 ```
+
+`meui run`:
+
+```text
+-watch                    restart when Go/QML/resource files change
+```
+
+`--watch` is live reload by process restart, not state-preserving hot reload.
 
 `meui build`:
 

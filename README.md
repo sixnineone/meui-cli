@@ -97,8 +97,10 @@ The tarball is portable: `<name>/<name>`, `<name>/resources/`,
 `<name>/<name>.desktop` and a README. `-format deb` and `-format rpm` produce
 native binary packages with `/usr/bin/<name>`, `/usr/share/<name>/resources`
 and a desktop entry. All formats are unsigned. `appdir` writes the same payload as an AppDir directory.
-`appimage` requires `appimagetool` on PATH or `APPIMAGETOOL=/path/to/appimagetool`;
-it is not bundled. Signing remains tracked separately.
+`appimage` requires `appimagetool` on PATH or `APPIMAGETOOL=/path/to/appimagetool`.
+It is not bundled. If the environment cannot reach GitHub for the runtime, set
+`APPIMAGE_RUNTIME_FILE=/path/to/runtime-x86_64`; the CLI passes it through.
+Signing remains tracked separately.
 
 RPM generation uses [`github.com/google/rpmpack`](https://github.com/google/rpmpack)
 (Apache-2.0); Debian generation is implemented in-tree.

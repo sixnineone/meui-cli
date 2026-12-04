@@ -124,7 +124,12 @@ func buildAppImage(appDir, out, goarch string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, appDir, out)
+	args := []string{"-n", "--no-check-permissions"}
+	if rf := os.Getenv("APPIMAGE_RUNTIME_FILE"); rf != "" {
+		args = append(args, "--runtime-file", rf)
+	}
+	args = append(args, appDir, out)
+	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Env = append(os.Environ(), "ARCH="+arch, "APPIMAGE_EXTRACT_AND_RUN=1")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

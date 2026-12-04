@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -173,5 +175,67 @@ func TestWriteRPMPackage(t *testing.T) {
 	}
 	if !bytes.HasPrefix(blob, []byte{0xed, 0xab, 0xee, 0xdb}) {
 		t.Fatalf("bad RPM magic: %x", blob[:4])
+	}
+}
+
+func TestWriteAppDir(t *testing.T) {
+	dir := t.TempDir()
+	p := &Project{Root: dir, Config: Config{Name: "demo", Title: "Demo", Version: "1.2.3", Assets: "resources"}}
+	if err := os.MkdirAll(p.AssetsPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.AssetsPath(), "app.qml"), []byte("Window {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "demo-bin")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appDir := filepath.Join(dir, "Demo.AppDir")
+	if err := writeAppDir(p, bin, appDir); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"AppRun", "demo.desktop", "demo.png", "usr/bin/demo", "usr/share/demo/resources/app.qml"} {
+		st, err := os.Stat(filepath.Join(appDir, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if name == "AppRun" && st.Mode().Perm()&0o111 == 0 {
+			t.Fatalf("AppRun not executable: %v", st.Mode())
+		}
+	}
+}
+
+func TestBuildAppImageWhenToolAvailable(t *testing.T) {
+	if os.Getenv("MEUI_APPIMAGE_TEST") != "1" {
+		t.Skip("set MEUI_APPIMAGE_TEST=1 with appimagetool available")
+	}
+	if _, ok := appImageTool(); !ok {
+		t.Skip("appimagetool not available")
+	}
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "Demo.AppDir")
+	if err := os.MkdirAll(filepath.Join(appDir, "usr", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "AppRun"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "demo.desktop"), []byte("[Desktop Entry]\nType=Application\nName=Demo\nExec=demo\nIcon=demo\nCategories=Utility;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	icon, _ := os.Create(filepath.Join(appDir, "demo.png"))
+	_ = png.Encode(icon, image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	_ = icon.Close()
+	out := filepath.Join(dir, "Demo.AppImage")
+	if err := buildAppImage(appDir, out, "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(blob, []byte{0x7f, 'E', 'L', 'F'}) {
+		t.Fatalf("not an AppImage/ELF runtime: %x", blob[:4])
 	}
 }

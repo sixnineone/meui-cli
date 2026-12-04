@@ -19,7 +19,7 @@ func cmdPackage(args []string) error {
 	fs := newFlagSet("package")
 	output := fs.String("o", "", "output package (default <name>-<version>-linux-<arch>.<ext>)")
 	arch := fs.String("arch", runtime.GOARCH, "target architecture")
-	format := fs.String("format", "tar", "package format: tar, deb or rpm")
+	format := fs.String("format", "tar", "package format: tar, deb, rpm, appdir or appimage")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -30,8 +30,8 @@ func cmdPackage(args []string) error {
 	if p.UI == "mobile" {
 		return fmt.Errorf("package currently supports desktop projects; use `meui apk` for Android")
 	}
-	if *format != "tar" && *format != "deb" && *format != "rpm" {
-		return fmt.Errorf("package: unknown format %q (tar, deb or rpm)", *format)
+	if *format != "tar" && *format != "deb" && *format != "rpm" && *format != "appdir" && *format != "appimage" {
+		return fmt.Errorf("package: unknown format %q (tar, deb, rpm, appdir or appimage)", *format)
 	}
 	ext := ".tar.gz"
 	switch *format {
@@ -39,6 +39,10 @@ func cmdPackage(args []string) error {
 		ext = ".deb"
 	case "rpm":
 		ext = ".rpm"
+	case "appimage":
+		ext = ".AppImage"
+	case "appdir":
+		ext = ".AppDir"
 	}
 	out := *output
 	if out == "" {
@@ -65,6 +69,25 @@ func cmdPackage(args []string) error {
 		if err := writeRPMPackage(p, bin, out, *arch); err != nil {
 			return err
 		}
+	case "appdir":
+		if err := os.RemoveAll(out); err != nil {
+			return err
+		}
+		if err := writeAppDir(p, bin, out); err != nil {
+			return err
+		}
+	case "appimage":
+		dir := filepath.Join(p.OutputPath(), "."+p.Name+".AppDir")
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+		if err := writeAppDir(p, bin, dir); err != nil {
+			return err
+		}
+		if err := buildAppImage(dir, out, *arch); err != nil {
+			return err
+		}
+		_ = os.RemoveAll(dir)
 	default:
 		if err := writeLinuxPackage(p, bin, out); err != nil {
 			return err

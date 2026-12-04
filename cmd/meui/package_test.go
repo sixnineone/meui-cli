@@ -146,3 +146,32 @@ func readTarGz(t *testing.T, b []byte) map[string][]byte {
 	}
 	return out
 }
+
+func TestWriteRPMPackage(t *testing.T) {
+	dir := t.TempDir()
+	p := &Project{Root: dir, Config: Config{Name: "demo", Title: "Demo", Version: "1.2.3", Assets: "resources"}}
+	if err := os.MkdirAll(p.AssetsPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.AssetsPath(), "app.qml"), []byte("Window {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "demo-bin")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "demo.rpm")
+	if err := writeRPMPackage(p, bin, out, "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) < 1024 {
+		t.Fatalf("rpm too small: %d", len(blob))
+	}
+	if !bytes.HasPrefix(blob, []byte{0xed, 0xab, 0xee, 0xdb}) {
+		t.Fatalf("bad RPM magic: %x", blob[:4])
+	}
+}

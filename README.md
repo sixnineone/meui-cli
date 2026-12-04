@@ -18,7 +18,7 @@ meui help
 | `meui run [-- args]` | `go run .` in the current project; `--watch` restarts on changes |
 | `meui build` | build a desktop binary into `dist/` |
 | `meui bundle` | zip the asset directory into `dist/` with a checksum manifest |
-| `meui package` | build a Linux `.tar.gz` or Debian `.deb` with binary, assets and `.desktop` file |
+| `meui package` | build a Linux `.tar.gz`, Debian `.deb` or `.rpm` with binary, assets and `.desktop` file |
 | `meui apk` | package an Android APK (no Gradle) |
 | `meui doctor` | check Go, project config and the Android toolchain |
 | `meui info` | print the resolved project configuration |
@@ -90,13 +90,17 @@ need a second build step.
 ```text
 -o <path>                 output package
 -arch <goarch>            target architecture (default host)
--format tar|deb           package format (default tar)
+-format tar|deb|rpm       package format (default tar)
 ```
 
 The tarball is portable: `<name>/<name>`, `<name>/resources/`,
-`<name>/<name>.desktop` and a README. `-format deb` produces a Debian binary
-package with `/usr/bin/<name>`, `/usr/share/<name>/resources` and a desktop
-entry. Both are unsigned; RPM/AppImage and signing are tracked separately.
+`<name>/<name>.desktop` and a README. `-format deb` and `-format rpm` produce
+native binary packages with `/usr/bin/<name>`, `/usr/share/<name>/resources`
+and a desktop entry. All formats are unsigned; AppImage and signing are tracked
+separately.
+
+RPM generation uses [`github.com/google/rpmpack`](https://github.com/google/rpmpack)
+(Apache-2.0); Debian generation is implemented in-tree.
 
 `meui apk`:
 

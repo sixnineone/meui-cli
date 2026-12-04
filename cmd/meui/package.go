@@ -19,7 +19,7 @@ func cmdPackage(args []string) error {
 	fs := newFlagSet("package")
 	output := fs.String("o", "", "output package (default <name>-<version>-linux-<arch>.<ext>)")
 	arch := fs.String("arch", runtime.GOARCH, "target architecture")
-	format := fs.String("format", "tar", "package format: tar or deb")
+	format := fs.String("format", "tar", "package format: tar, deb or rpm")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -30,12 +30,15 @@ func cmdPackage(args []string) error {
 	if p.UI == "mobile" {
 		return fmt.Errorf("package currently supports desktop projects; use `meui apk` for Android")
 	}
-	if *format != "tar" && *format != "deb" {
-		return fmt.Errorf("package: unknown format %q (tar or deb)", *format)
+	if *format != "tar" && *format != "deb" && *format != "rpm" {
+		return fmt.Errorf("package: unknown format %q (tar, deb or rpm)", *format)
 	}
 	ext := ".tar.gz"
-	if *format == "deb" {
+	switch *format {
+	case "deb":
 		ext = ".deb"
+	case "rpm":
+		ext = ".rpm"
 	}
 	out := *output
 	if out == "" {
@@ -53,12 +56,19 @@ func cmdPackage(args []string) error {
 	if err := cmdBuild([]string{"-o", bin, "-os", "linux", "-arch", *arch}); err != nil {
 		return fmt.Errorf("build for packaging: %w", err)
 	}
-	if *format == "deb" {
+	switch *format {
+	case "deb":
 		if err := writeDebPackage(p, bin, out, *arch); err != nil {
 			return err
 		}
-	} else if err := writeLinuxPackage(p, bin, out); err != nil {
-		return err
+	case "rpm":
+		if err := writeRPMPackage(p, bin, out, *arch); err != nil {
+			return err
+		}
+	default:
+		if err := writeLinuxPackage(p, bin, out); err != nil {
+			return err
+		}
 	}
 	st, _ := os.Stat(out)
 	if st != nil {

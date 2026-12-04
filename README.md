@@ -1,8 +1,8 @@
 # meui — project manager
 
 `meui` is the lifecycle tool for MeUI applications: create a project, run it,
-build a desktop binary, bundle its assets, package a portable Linux tarball
-and package an Android APK.
+build a desktop binary, bundle its assets, package Linux/Windows/macOS
+artifacts and package an Android APK.
 
 ```sh
 go install github.com/sixnineone/meui-cli/cmd/meui@latest
@@ -18,7 +18,7 @@ meui help
 | `meui run [-- args]` | `go run .` in the current project; `--watch` restarts on changes |
 | `meui build` | build a desktop binary into `dist/` |
 | `meui bundle` | zip the asset directory into `dist/` with a checksum manifest |
-| `meui package` | build a Linux tarball, Debian `.deb`, `.rpm`, AppDir or AppImage |
+| `meui package` | Linux tar/deb/rpm/AppDir/AppImage; Windows `.zip`; macOS `.app` |
 | `meui apk` | package an Android APK (no Gradle) |
 | `meui doctor` | check Go, project config and the Android toolchain |
 | `meui info` | print the resolved project configuration |
@@ -90,13 +90,18 @@ need a second build step.
 ```text
 -o <path>                 output package
 -arch <goarch>            target architecture (default host)
--format tar|deb|rpm|appdir|appimage   package format (default tar)
+-os linux|windows|darwin  target operating system (default linux)
+-binary <path>            use a prebuilt binary instead of building
+-format tar|deb|rpm|appdir|appimage|zip|app   package format (default tar)
 ```
 
 The tarball is portable: `<name>/<name>`, `<name>/resources/`,
 `<name>/<name>.desktop` and a README. `-format deb` and `-format rpm` produce
 native binary packages with `/usr/bin/<name>`, `/usr/share/<name>/resources`
-and a desktop entry. All formats are unsigned. `appdir` writes the same payload as an AppDir directory.
+and a desktop entry. `-os windows -format zip` writes `<name>.exe`,
+`resources/` and a README. `-os darwin -format app` writes a minimal
+`<name>.app` bundle with `Contents/MacOS/<name>`, `Info.plist` and
+`Contents/Resources/resources/`. All formats are unsigned. `appdir` writes the same payload as an AppDir directory.
 `appimage` requires `appimagetool` on PATH or `APPIMAGETOOL=/path/to/appimagetool`.
 It is not bundled. If the environment cannot reach GitHub for the runtime, set
 `APPIMAGE_RUNTIME_FILE=/path/to/runtime-x86_64`; the CLI passes it through.

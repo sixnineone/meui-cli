@@ -19,7 +19,9 @@ func cmdPackage(args []string) error {
 	fs := newFlagSet("package")
 	output := fs.String("o", "", "output package (default <name>-<version>-linux-<arch>.<ext>)")
 	arch := fs.String("arch", runtime.GOARCH, "target architecture")
-	format := fs.String("format", "tar", "package format: tar, deb, rpm, appdir or appimage")
+	goos := fs.String("os", "linux", "target operating system: linux, windows or darwin")
+	binary := fs.String("binary", "", "use a prebuilt binary instead of building")
+	format := fs.String("format", "tar", "package format: tar, deb, rpm, appdir, appimage, zip or app")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -30,8 +32,21 @@ func cmdPackage(args []string) error {
 	if p.UI == "mobile" {
 		return fmt.Errorf("package currently supports desktop projects; use `meui apk` for Android")
 	}
-	if *format != "tar" && *format != "deb" && *format != "rpm" && *format != "appdir" && *format != "appimage" {
-		return fmt.Errorf("package: unknown format %q (tar, deb, rpm, appdir or appimage)", *format)
+	switch *format {
+	case "tar", "deb", "rpm", "appdir", "appimage":
+		if *goos != "linux" {
+			return fmt.Errorf("package: %s requires -os linux", *format)
+		}
+	case "zip":
+		if *goos != "windows" {
+			return fmt.Errorf("package: zip requires -os windows")
+		}
+	case "app":
+		if *goos != "darwin" {
+			return fmt.Errorf("package: app requires -os darwin")
+		}
+	default:
+		return fmt.Errorf("package: unknown format %q (tar, deb, rpm, appdir, appimage, zip or app)", *format)
 	}
 	ext := ".tar.gz"
 	switch *format {
@@ -43,10 +58,14 @@ func cmdPackage(args []string) error {
 		ext = ".AppImage"
 	case "appdir":
 		ext = ".AppDir"
+	case "zip":
+		ext = ".zip"
+	case "app":
+		ext = ".app"
 	}
 	out := *output
 	if out == "" {
-		out = filepath.Join(p.OutputPath(), fmt.Sprintf("%s-%s-linux-%s%s", p.Name, packageVersion(p), *arch, ext))
+		out = filepath.Join(p.OutputPath(), fmt.Sprintf("%s-%s-%s-%s%s", p.Name, packageVersion(p), *goos, *arch, ext))
 	}
 	if !filepath.IsAbs(out) {
 		out = filepath.Join(p.Root, out)
@@ -55,10 +74,15 @@ func cmdPackage(args []string) error {
 		return err
 	}
 
-	bin := filepath.Join(p.OutputPath(), ".package-"+p.Name)
-	defer os.Remove(bin)
-	if err := cmdBuild([]string{"-o", bin, "-os", "linux", "-arch", *arch}); err != nil {
-		return fmt.Errorf("build for packaging: %w", err)
+	bin := *binary
+	if bin == "" {
+		bin = filepath.Join(p.OutputPath(), ".package-"+p.Name)
+		defer os.Remove(bin)
+		if err := cmdBuild([]string{"-o", bin, "-os", *goos, "-arch", *arch}); err != nil {
+			return fmt.Errorf("build for packaging: %w", err)
+		}
+	} else if !filepath.IsAbs(bin) {
+		bin = filepath.Join(p.Root, bin)
 	}
 	switch *format {
 	case "deb":
@@ -88,6 +112,17 @@ func cmdPackage(args []string) error {
 			return err
 		}
 		_ = os.RemoveAll(dir)
+	case "zip":
+		if err := writeWindowsZip(p, bin, out); err != nil {
+			return err
+		}
+	case "app":
+		if err := os.RemoveAll(out); err != nil {
+			return err
+		}
+		if err := writeMacApp(p, bin, out, *arch); err != nil {
+			return err
+		}
 	default:
 		if err := writeLinuxPackage(p, bin, out); err != nil {
 			return err

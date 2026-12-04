@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"fmt"
@@ -237,5 +238,72 @@ func TestBuildAppImageWhenToolAvailable(t *testing.T) {
 	}
 	if !bytes.HasPrefix(blob, []byte{0x7f, 'E', 'L', 'F'}) {
 		t.Fatalf("not an AppImage/ELF runtime: %x", blob[:4])
+	}
+}
+
+func TestWriteWindowsZip(t *testing.T) {
+	dir := t.TempDir()
+	p := &Project{Root: dir, Config: Config{Name: "demo", Title: "Demo & Co", Version: "1.2.3", Assets: "resources"}}
+	if err := os.MkdirAll(p.AssetsPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.AssetsPath(), "app.qml"), []byte("Window {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "demo.exe")
+	if err := os.WriteFile(bin, []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "demo.zip")
+	if err := writeWindowsZip(p, bin, out); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	got := map[string]bool{}
+	for _, f := range zr.File {
+		got[f.Name] = true
+	}
+	for _, want := range []string{"demo.exe", "resources/app.qml", "README.txt"} {
+		if !got[want] {
+			t.Fatalf("missing %q in %v", want, got)
+		}
+	}
+}
+
+func TestWriteMacApp(t *testing.T) {
+	dir := t.TempDir()
+	p := &Project{Root: dir, Config: Config{Name: "demo", Title: "Demo", Version: "1.2.3", Assets: "resources"}}
+	if err := os.MkdirAll(p.AssetsPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.AssetsPath(), "app.qml"), []byte("Window {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "demo-bin")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(dir, "Demo.app")
+	if err := writeMacApp(p, bin, app, "arm64"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Contents/MacOS/demo", "Contents/Info.plist",
+		"Contents/Resources/resources/app.qml", "Contents/Resources/README.txt",
+	} {
+		if _, err := os.Stat(filepath.Join(app, want)); err != nil {
+			t.Fatalf("missing %s: %v", want, err)
+		}
+	}
+	plist, err := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(plist), "CFBundleExecutable") || !strings.Contains(string(plist), "1.2.3") {
+		t.Fatalf("plist = %s", plist)
 	}
 }

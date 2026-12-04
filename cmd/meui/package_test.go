@@ -307,3 +307,40 @@ func TestWriteMacApp(t *testing.T) {
 		t.Fatalf("plist = %s", plist)
 	}
 }
+
+func TestCmdPackageDesktopFormats(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "meui.json"), []byte(`{"name":"demo","title":"Demo","version":"1.2.3"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "resources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "resources", "app.qml"), []byte("Window {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "fake.exe")
+	if err := os.WriteFile(bin, []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+
+	zipOut := filepath.Join(dir, "demo.zip")
+	if err := cmdPackage([]string{"-os", "windows", "-format", "zip", "-binary", bin, "-o", zipOut}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zip.OpenReader(zipOut); err != nil {
+		t.Fatalf("zip output: %v", err)
+	}
+	appOut := filepath.Join(dir, "Demo.app")
+	if err := cmdPackage([]string{"-os", "darwin", "-format", "app", "-binary", bin, "-o", appOut}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(appOut, "Contents", "MacOS", "demo")); err != nil {
+		t.Fatalf("app output: %v", err)
+	}
+}

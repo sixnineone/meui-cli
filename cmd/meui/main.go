@@ -22,6 +22,7 @@ Usage:
   meui run [flags] [-- args]   go run the current project
   meui build [flags]           build a desktop binary into dist/
   meui bundle [flags]          archive the project's assets into dist/
+  meui package [flags]         build a portable Linux tarball into dist/
   meui apk [flags]             build an Android APK into dist/
   meui doctor [flags]          check the project and its toolchains
   meui info                    print the project configuration
@@ -47,6 +48,8 @@ func main() {
 		err = cmdBuild(args)
 	case "bundle":
 		err = cmdBundle(args)
+	case "package":
+		err = cmdPackage(args)
 	case "apk":
 		err = cmdAPK(args)
 	case "doctor":

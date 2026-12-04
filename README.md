@@ -1,7 +1,8 @@
 # meui — project manager
 
 `meui` is the lifecycle tool for MeUI applications: create a project, run it,
-build a desktop binary, bundle its assets and package an Android APK.
+build a desktop binary, bundle its assets, package a portable Linux tarball
+and package an Android APK.
 
 ```sh
 go install github.com/sixnineone/meui-cli/cmd/meui@latest
@@ -17,6 +18,7 @@ meui help
 | `meui run [-- args]` | `go run .` in the current project |
 | `meui build` | build a desktop binary into `dist/` |
 | `meui bundle` | zip the asset directory into `dist/` with a checksum manifest |
+| `meui package` | build a portable Linux `.tar.gz` with binary, assets and `.desktop` file |
 | `meui apk` | package an Android APK (no Gradle) |
 | `meui doctor` | check Go, project config and the Android toolchain |
 | `meui info` | print the resolved project configuration |
@@ -74,6 +76,17 @@ need a second build step.
 -o <path>                 output zip
 -no-manifest              omit manifest.json
 ```
+
+`meui package`:
+
+```text
+-o <path>                 output tarball
+-arch <goarch>            target architecture (default host)
+```
+
+The package is deliberately portable rather than distro-specific: `<name>/<name>`,
+`<name>/resources/`, `<name>/<name>.desktop` and a README. DEB/RPM/AppImage and
+installer signing are tracked separately.
 
 `meui apk`:
 

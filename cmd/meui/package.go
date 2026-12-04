@@ -1,0 +1,178 @@
+package main
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// cmdPackage builds a portable Linux tarball: the binary, its resources and a
+// .desktop file. It deliberately does not claim DEB/RPM/AppImage support yet;
+// those need distro-specific metadata and signing.
+func cmdPackage(args []string) error {
+	fs := newFlagSet("package")
+	output := fs.String("o", "", "output tarball (default <output>/<name>-<version>-linux-<arch>.tar.gz)")
+	arch := fs.String("arch", runtime.GOARCH, "target architecture")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	p, err := loadCurrent()
+	if err != nil {
+		return err
+	}
+	if p.UI == "mobile" {
+		return fmt.Errorf("package currently supports desktop projects; use `meui apk` for Android")
+	}
+	out := *output
+	if out == "" {
+		out = filepath.Join(p.OutputPath(), fmt.Sprintf("%s-%s-linux-%s.tar.gz", p.Name, packageVersion(p), *arch))
+	}
+	if !filepath.IsAbs(out) {
+		out = filepath.Join(p.Root, out)
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
+
+	bin := filepath.Join(p.OutputPath(), ".package-"+p.Name)
+	defer os.Remove(bin)
+	if err := cmdBuild([]string{"-o", bin, "-os", "linux", "-arch", *arch}); err != nil {
+		return fmt.Errorf("build for packaging: %w", err)
+	}
+	if err := writeLinuxPackage(p, bin, out); err != nil {
+		return err
+	}
+	st, _ := os.Stat(out)
+	if st != nil {
+		fmt.Printf("packaged %s (%s)\n", out, humanSize(st.Size()))
+	} else {
+		fmt.Printf("packaged %s\n", out)
+	}
+	return nil
+}
+
+func packageVersion(p *Project) string {
+	if p != nil && p.Version != "" {
+		return p.Version
+	}
+	return "0.0.0"
+}
+
+func writeLinuxPackage(p *Project, binary, out string) error {
+	if p == nil {
+		return fmt.Errorf("nil project")
+	}
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	root := p.Name
+
+	addFile := func(name string, src string, mode int64) error {
+		s, err := os.Stat(src)
+		if err != nil {
+			return err
+		}
+		h := &tar.Header{
+			Name: filepath.ToSlash(filepath.Join(root, name)),
+			Mode: mode, Size: s.Size(), ModTime: time.Now(),
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		in, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(tw, in)
+		closeErr := in.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	}
+	addBytes := func(name string, data []byte, mode int64) error {
+		h := &tar.Header{Name: filepath.ToSlash(filepath.Join(root, name)), Mode: mode, Size: int64(len(data)), ModTime: time.Now()}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		_, err := tw.Write(data)
+		return err
+	}
+	addDir := func(name string) error {
+		return tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(filepath.Join(root, name)) + "/", Mode: 0o755, Typeflag: tar.TypeDir, ModTime: time.Now()})
+	}
+
+	closeAll := func(err error) error {
+		if cerr := tw.Close(); err == nil {
+			err = cerr
+		}
+		if cerr := gz.Close(); err == nil {
+			err = cerr
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+
+	if err := addDir(""); err != nil {
+		return closeAll(err)
+	}
+	if err := addFile(p.Name, binary, 0o755); err != nil {
+		return closeAll(err)
+	}
+	if info, err := os.Stat(p.AssetsPath()); err == nil && info.IsDir() {
+		if err := addDir("resources"); err != nil {
+			return closeAll(err)
+		}
+		walkErr := filepath.WalkDir(p.AssetsPath(), func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(p.AssetsPath(), path)
+			if err != nil {
+				return err
+			}
+			return addFile(filepath.Join("resources", rel), path, 0o644)
+		})
+		if walkErr != nil {
+			return closeAll(walkErr)
+		}
+	}
+
+	title := p.Title
+	if title == "" {
+		title = p.Name
+	}
+	desktop := strings.Join([]string{
+		"[Desktop Entry]",
+		"Type=Application",
+		"Name=" + title,
+		"Comment=" + title,
+		"Exec=" + p.Name,
+		"Icon=" + p.Name,
+		"Terminal=false",
+		"Categories=Utility;",
+		"",
+	}, "\n")
+	if err := addBytes(p.Name+".desktop", []byte(desktop), 0o644); err != nil {
+		return closeAll(err)
+	}
+	readme := fmt.Sprintf("%s %s\n\nRun ./%s from this directory, or install the binary on PATH\nand copy resources/ next to it.\n", title, packageVersion(p), p.Name)
+	if err := addBytes("README.txt", []byte(readme), 0o644); err != nil {
+		return closeAll(err)
+	}
+	return closeAll(nil)
+}

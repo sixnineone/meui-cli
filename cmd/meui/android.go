@@ -1,10 +1,14 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
+	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"html"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -247,15 +251,75 @@ func cmdAPK(args []string) error {
 	sdl := fs.String("sdl", "", "SDL3 source (default SDL3_SRC)")
 	java := fs.String("java", "", "JDK home or javac path (default JAVA_HOME/PATH)")
 	buildTools := fs.String("build-tools", "", "build-tools directory (default newest under SDK)")
-	debug := fs.Bool("debug", true, "mark the APK debuggable")
+	debug := fs.Bool("debug", true, "mark the APK debuggable (forced off with -release or an explicit release keystore)")
+	release := fs.Bool("release", false, "release build: not debuggable, requires a real signing keystore (Play-ready)")
+	aab := fs.Bool("aab", false, "also emit an .aab (Android App Bundle) signed with the same keystore (Play upload format)")
+	bundletool := fs.String("bundletool", "", "bundletool jar path (default $BUNDLETOOL_JAR)")
 	keep := fs.Bool("keep", false, "keep the intermediate Android work directory")
 	verbose := fs.Bool("v", false, "print each external command")
-	ks := fs.String("keystore", "", "signing keystore (default ~/.android/debug.keystore)")
-	ksPass := fs.String("ks-pass", "android", "keystore password")
-	keyAlias := fs.String("key-alias", "androiddebugkey", "key alias")
-	keyPass := fs.String("key-pass", "android", "key password")
+	ks := fs.String("keystore", "", "signing keystore (default ~/.android/debug.keystore; release: $MEUI_RELEASE_KEYSTORE or -keystore)")
+	ksPass := fs.String("ks-pass", "", "keystore password (default: $MEUI_RELEASE_KS_PASS, or 'android' in debug mode)")
+	keyAlias := fs.String("key-alias", "androiddebugkey", "key alias (release: $MEUI_RELEASE_ALIAS or -key-alias)")
+	keyPass := fs.String("key-pass", "", "key password (default: ks-pass)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	// Release signing resolution: explicit keystore (flag or env) with
+	// non-default passwords. The auto-created debug keystore and the
+	// well-known "android" passwords are refused for release builds —
+	// Play rejects debug-signed artifacts anyway, so fail early here.
+	debugFlagSet := false
+	aliasFlagSet := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "debug":
+			debugFlagSet = true
+		case "key-alias":
+			aliasFlagSet = true
+		}
+	})
+	if *ks == "" {
+		*ks = os.Getenv("MEUI_RELEASE_KEYSTORE")
+	}
+	releaseKS := *ks != ""
+	if releaseKS {
+		if *ksPass == "" {
+			*ksPass = os.Getenv("MEUI_RELEASE_KS_PASS")
+		}
+		if os.Getenv("MEUI_RELEASE_ALIAS") != "" && !aliasFlagSet {
+			*keyAlias = os.Getenv("MEUI_RELEASE_ALIAS")
+		}
+		if !debugFlagSet {
+			*debug = false
+		}
+	}
+	if *keyPass == "" {
+		*keyPass = *ksPass
+	}
+	if *release {
+		*debug = false
+		if !releaseKS {
+			return errors.New("release build requires -keystore or MEUI_RELEASE_KEYSTORE (got none)")
+		}
+		if *ksPass == "" || *ksPass == "android" || *keyPass == "android" {
+			return errors.New("release build requires a real keystore password (MEUI_RELEASE_KS_PASS or -ks-pass); refusing the debug-default password")
+		}
+		home, _ := os.UserHomeDir()
+		if dbg := filepath.Join(home, ".android", "debug.keystore"); filepath.Clean(*ks) == filepath.Clean(dbg) {
+			return errors.New("release build refuses the debug keystore; generate a release key with: keytool -genkeypair ...")
+		}
+		if !fileExists(*ks) {
+			return fmt.Errorf("release keystore not found: %s", *ks)
+		}
+	}
+	if !*release && !releaseKS {
+		// Legacy debug fast path: keep the single-command flow working.
+		if *ksPass == "" {
+			*ksPass = "android"
+		}
+		if *keyPass == "" {
+			*keyPass = *ksPass
+		}
 	}
 	p, err := loadCurrent()
 	if err != nil {
@@ -324,7 +388,7 @@ func cmdAPK(args []string) error {
 			os.RemoveAll(work)
 		}
 		if err := buildAPK(p, tc, target, work, oneOut, *debug, *verbose,
-			*ks, *ksPass, *keyAlias, *keyPass); err != nil {
+			*ks, *ksPass, *keyAlias, *keyPass, *aab, *bundletool); err != nil {
 			return err
 		}
 		if !*keep {
@@ -338,7 +402,7 @@ func cmdAPK(args []string) error {
 }
 
 func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out string, debug, verbose bool,
-	ks, ksPass, keyAlias, keyPass string) error {
+	ks, ksPass, keyAlias, keyPass string, wantAAB bool, bundletoolPath string) error {
 	classes := filepath.Join(work, "classes")
 	dex := filepath.Join(work, "dex")
 	apkDir := filepath.Join(work, "apk")
@@ -417,7 +481,13 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 		return err
 	}
 	libmain := filepath.Join(libDir, "libmain.so")
-	goArgs := []string{"build", "-buildmode=c-shared", "-trimpath", "-o", libmain, "."}
+	// External linking so the NDK linker honours
+	// -z max-page-size=16384: Go's internal linker emits 4 KB
+	// LOAD alignment, which fails to load on 16 KB-page devices
+	// (and is rejected by Play for targetSdk 35+).
+	goArgs := []string{"build", "-buildmode=c-shared", "-trimpath",
+		"-ldflags", "-linkmode=external -extldflags=-Wl,-z,max-page-size=16384",
+		"-o", libmain, "."}
 	env := append(os.Environ(), "CGO_ENABLED=1", "GOOS=android", "GOARCH="+target.GOARCH, "CC="+cc, "GOWORK=off")
 	if err := runEnv(p.Root, verbose, env, "go", goArgs...); err != nil {
 		return fmt.Errorf("go build android: %w", err)
@@ -432,9 +502,25 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 		return err
 	}
 
+	if err := assert16KBPageAligned(tc, libmain); err != nil {
+		return err
+	}
+	if err := assert16KBPageAligned(tc, sdlLib); err != nil {
+		return err
+	}
+
+	// Launcher icon (adaptive): a simple geometric mark on a solid
+	// background. Apps may override by shipping res/ in their tree
+	// later; the CLI default keeps listings valid out of the box.
+	resDir := filepath.Join(apkDir, "res")
+	writeAdaptiveIcon(resDir)
+
 	// 5. Manifest + classes.dex in the APK staging tree.
 	versionName := p.Version
-	versionCode := 1
+	versionCode := p.Android.VersionCode
+	if versionCode <= 0 {
+		versionCode = 1
+	}
 	manifest := apkManifest(p, versionName, versionCode, debug)
 	manifestPath := filepath.Join(apkDir, "AndroidManifest.xml")
 	if err := os.WriteFile(manifestPath, []byte(manifest), 0o644); err != nil {
@@ -451,7 +537,7 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 	// 6. package, align, sign.
 	unsigned := filepath.Join(apkDir, "unsigned.apk")
 	if err := run(apkDir, verbose, filepath.Join(tc.BuildTools, "aapt"),
-		"package", "-f", "-M", manifestPath, "-I", tc.AndroidJar, "-F", unsigned); err != nil {
+		"package", "-f", "-M", manifestPath, "-S", resDir, "-I", tc.AndroidJar, "-F", unsigned); err != nil {
 		return fmt.Errorf("aapt package: %w", err)
 	}
 	if err := run(apkDir, verbose, filepath.Join(tc.BuildTools, "aapt"),
@@ -479,7 +565,208 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 	if st, err := os.Stat(out); err == nil {
 		fmt.Printf("  %s (%s)\n", out, humanSize(st.Size()))
 	}
+
+	if wantAAB {
+		aabOut := strings.TrimSuffix(out, ".apk") + ".aab"
+		if err := buildAAB(tc, work, manifestPath, resDir, dexFile, libDir, aabOut, target,
+			p.Android.MinSDK, p.Android.TargetSDK, ks, ksPass, keyAlias, keyPass, bundletoolPath, verbose); err != nil {
+			return fmt.Errorf("aab: %w", err)
+		}
+		if st, err := os.Stat(aabOut); err == nil {
+			fmt.Printf("  %s (%s)\n", aabOut, humanSize(st.Size()))
+		}
+	}
 	return nil
+}
+
+// buildAAB assembles a signed .aab from the aligned (unsigned) APK:
+// the module zip layout bundletool expects is
+// manifest/AndroidManifest.xml (binary), dex/classes.dex, lib/<abi>/*.so,
+// res/... — extracted from the aligned APK and re-zipped.
+func buildAAB(tc *androidToolchain, work, manifestPath, resDir, dexFile, libDir, aabOut string, target abiTarget,
+	minSdk, targetSdk int, ks, ksPass, keyAlias, keyPass, bundletoolPath string, verbose bool) error {
+	jar := bundletoolPath
+	if jar == "" {
+		jar = os.Getenv("BUNDLETOOL_JAR")
+	}
+	if jar == "" || !fileExists(jar) {
+		return fmt.Errorf("bundletool jar not found (-bundletool or $BUNDLETOOL_JAR); download bundletool-all from https://github.com/google/bundletool/releases")
+	}
+	aapt2 := filepath.Join(tc.BuildTools, "aapt2")
+	// 1. Compile + link resources in proto format (bundletool requires
+	// proto-compiled manifest/resources).
+	compiledRes := filepath.Join(work, "res.zip")
+	if err := run(work, verbose, aapt2, "compile", "--dir", resDir, "-o", compiledRes); err != nil {
+		return fmt.Errorf("aapt2 compile: %w", err)
+	}
+	protoAPK := filepath.Join(work, "proto.apk")
+	if err := run(work, verbose, aapt2, "link", "--proto-format",
+		"-o", protoAPK, "-I", tc.AndroidJar, "--manifest", manifestPath,
+		"--min-sdk-version", fmt.Sprint(minSdk), "--target-sdk-version", fmt.Sprint(targetSdk),
+		"-R", compiledRes); err != nil {
+		return fmt.Errorf("aapt2 link (proto): %w", err)
+	}
+	// 2. Assemble the bundle module zip from the proto APK.
+	modDir := filepath.Join(work, "aab-module")
+	for _, d := range []string{"manifest", "dex", "lib/" + target.Name, "res"} {
+		if err := os.MkdirAll(filepath.Join(modDir, d), 0o755); err != nil {
+			return err
+		}
+	}
+	zipEntries := func(apk string) (map[string][]byte, error) {
+		r, err := zip.OpenReader(apk)
+		if err != nil {
+			return nil, err
+		}
+		defer r.Close()
+		out := map[string][]byte{}
+		for _, f := range r.File {
+			rc, err := f.Open()
+			if err != nil {
+				return nil, err
+			}
+			var buf bytes.Buffer
+			if _, err := io.Copy(&buf, rc); err != nil {
+				rc.Close()
+				return nil, err
+			}
+			rc.Close()
+			out[f.Name] = buf.Bytes()
+		}
+		return out, nil
+	}
+	entries, err := zipEntries(protoAPK)
+	if err != nil {
+		return err
+	}
+	writeEntry := func(name, dst string) error {
+		b, ok := entries[name]
+		if !ok {
+			return fmt.Errorf("proto apk missing %s", name)
+		}
+		return os.WriteFile(dst, b, 0o644)
+	}
+	if err := writeEntry("AndroidManifest.xml", filepath.Join(modDir, "manifest", "AndroidManifest.xml")); err != nil {
+		return err
+	}
+	if err := writeEntry("resources.pb", filepath.Join(modDir, "resources.pb")); err != nil {
+		return err
+	}
+	for name, b := range entries {
+		if strings.HasPrefix(name, "res/") {
+			dst := filepath.Join(modDir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(dst, b, 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	for _, src := range []struct{ from, to string }{
+		{dexFile, filepath.Join(modDir, "dex", "classes.dex")},
+		{filepath.Join(libDir, "libmain.so"), filepath.Join(modDir, "lib", target.Name, "libmain.so")},
+		{filepath.Join(libDir, "libSDL3.so"), filepath.Join(modDir, "lib", target.Name, "libSDL3.so")},
+	} {
+		b, err := os.ReadFile(src.from)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(src.to, b, 0o644); err != nil {
+			return err
+		}
+	}
+	moduleZip := filepath.Join(work, "base.zip")
+	if err := zipDir(modDir, moduleZip); err != nil {
+		return err
+	}
+	// 3. bundletool build-bundle (unsigned), then jarsigner signs the
+	// .aab (AAB signing is JAR signing; build-bundle takes no key flags).
+	java := tc.JavaHome
+	if java == "" {
+		java = "java"
+	} else if fileExists(filepath.Join(java, "bin", "java")) {
+		java = filepath.Join(java, "bin", "java")
+	}
+	unsignedAAB := strings.TrimSuffix(aabOut, ".aab") + "-unsigned.aab"
+	args := []string{"-jar", jar, "build-bundle", "--modules=" + moduleZip, "--output=" + unsignedAAB, "--overwrite"}
+	if err := run(work, verbose, java, args...); err != nil {
+		return fmt.Errorf("bundletool build-bundle: %w", err)
+	}
+	jarsigner := "jarsigner"
+	if tc.JavaHome != "" && fileExists(filepath.Join(tc.JavaHome, "bin", "jarsigner")) {
+		jarsigner = filepath.Join(tc.JavaHome, "bin", "jarsigner")
+	}
+	if err := run(work, verbose, jarsigner, "-keystore", ks, "-storepass", ksPass,
+		"-keypass", keyPass, "-signedjar", aabOut, unsignedAAB, keyAlias); err != nil {
+		return fmt.Errorf("sign aab: %w", err)
+	}
+	return os.Remove(unsignedAAB)
+}
+
+func zipDir(src, dst string) error {
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	defer zw.Close()
+	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(src, path)
+		w, err := zw.Create(filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(b)
+		return err
+	})
+}
+
+// writeAdaptiveIcon stages the default adaptive launcher icon:
+// background + foreground vectors and the anydpi-v26 adaptive xmls.
+func writeAdaptiveIcon(resDir string) {
+	files := map[string]string{
+		"drawable/ic_launcher_background.xml": `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#3949AB" android:pathData="M0,0h108v108h-108z"/>
+</vector>
+`,
+		"drawable/ic_launcher_foreground.xml": `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M54,28 L82,54 L54,80 L26,54 Z M54,40 L70,54 L54,68 L38,54 Z"/>
+</vector>
+`,
+		"mipmap-anydpi-v26/ic_launcher.xml": `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background"/>
+    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+</adaptive-icon>
+`,
+		"mipmap-anydpi-v26/ic_launcher_round.xml": `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background"/>
+    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+</adaptive-icon>
+`,
+	}
+	for rel, content := range files {
+		dst := filepath.Join(resDir, filepath.FromSlash(rel))
+		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+		_ = os.WriteFile(dst, []byte(content), 0o644)
+	}
 }
 
 func apkManifest(p *Project, versionName string, versionCode int, debug bool) string {
@@ -487,9 +774,19 @@ func apkManifest(p *Project, versionName string, versionCode int, debug bool) st
 		"android.permission.INTERNET",
 		"android.permission.ACCESS_NETWORK_STATE",
 		"android.permission.VIBRATE",
-		"android.permission.FOREGROUND_SERVICE",
-		"android.permission.FOREGROUND_SERVICE_LOCATION",
 	}, p.Android.Permissions...)
+	// Location foreground service is opt-in: only declared when the
+	// app asks for a location permission (Play requires the FGS
+	// declaration to match actual use).
+	wantLocation := false
+	for _, perm := range p.Android.Permissions {
+		if perm == "android.permission.ACCESS_FINE_LOCATION" || perm == "android.permission.ACCESS_COARSE_LOCATION" {
+			wantLocation = true
+		}
+		if perm == "android.permission.FOREGROUND_SERVICE_LOCATION" {
+			wantLocation = true
+		}
+	}
 	seen := map[string]bool{}
 	var perms strings.Builder
 	for _, perm := range permissions {
@@ -529,6 +826,14 @@ func apkManifest(p *Project, versionName string, versionCode int, debug bool) st
 %s
             </intent-filter>`, auto, data)
 	}
+	locationService := ""
+	if wantLocation {
+		locationService = `        <service
+            android:name="dev.meui.platform.MeuiLocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+`
+	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="%s"
@@ -537,11 +842,13 @@ func apkManifest(p *Project, versionName string, versionCode int, debug bool) st
     android:installLocation="auto">
 
     <uses-sdk android:minSdkVersion="%d" android:targetSdkVersion="%d" />
-    <uses-feature android:glEsVersion="0x00020000" />
+    <uses-feature android:glEsVersion="0x00030000" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 %s
     <application
         android:label="%s"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:hasCode="true"
         %s
         android:extractNativeLibs="true"
@@ -552,7 +859,7 @@ func apkManifest(p *Project, versionName string, versionCode int, debug bool) st
             android:alwaysRetainTaskState="true"
             android:launchMode="singleTask"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:enableOnBackInvokedCallback="false"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -564,16 +871,12 @@ func apkManifest(p *Project, versionName string, versionCode int, debug bool) st
             android:authorities="%s.meui.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
-        <service
-            android:name="dev.meui.platform.MeuiLocationService"
-            android:exported="false"
-            android:foregroundServiceType="location" />
-    </application>
+%s    </application>
 </manifest>
 `, html.EscapeString(p.Android.Package), versionCode, html.EscapeString(versionName),
 		p.Android.MinSDK, p.Android.TargetSDK, perms.String(),
 		html.EscapeString(p.Title), debugAttr, html.EscapeString(p.Title), linkFilters,
-		html.EscapeString(p.Android.Package))
+		locationService, html.EscapeString(p.Android.Package))
 }
 
 func ensureKeystore(tc *androidToolchain, path, pass, alias, keyPass string, verbose bool) error {
@@ -654,4 +957,33 @@ func copyFile(src, dst string) error {
 func dirExists(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.IsDir()
+}
+
+// assert16KBPageAligned fails the build unless every LOAD segment of
+// the library has p_align >= 0x4000 (16 KB page size requirement).
+func assert16KBPageAligned(tc *androidToolchain, lib string) error {
+	readelf := filepath.Join(tc.NDK, "toolchains", "llvm", "prebuilt")
+	matches, _ := filepath.Glob(filepath.Join(readelf, "*", "bin", "llvm-readelf"))
+	if len(matches) == 0 {
+		return fmt.Errorf("llvm-readelf not found under NDK %s (cannot verify 16 KB alignment)", tc.NDK)
+	}
+	out, err := exec.Command(matches[0], "-l", lib).Output()
+	if err != nil {
+		return fmt.Errorf("llvm-readelf %s: %w", lib, err)
+	}
+	seen := false
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 8 && f[0] == "LOAD" {
+			seen = true
+			align, perr := strconv.ParseInt(f[len(f)-1], 0, 64)
+			if perr == nil && align < 0x4000 {
+				return fmt.Errorf("%s: LOAD segment alignment %#x < 0x4000 (16 KB page size); link with -Wl,-z,max-page-size=16384", lib, align)
+			}
+		}
+	}
+	if !seen {
+		return fmt.Errorf("%s: no LOAD segments found by llvm-readelf", lib)
+	}
+	return nil
 }

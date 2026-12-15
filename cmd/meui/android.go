@@ -876,7 +876,7 @@ func apkManifest(p *Project, versionName string, versionCode int, debug bool) st
 `, html.EscapeString(p.Android.Package), versionCode, html.EscapeString(versionName),
 		p.Android.MinSDK, p.Android.TargetSDK, perms.String(),
 		html.EscapeString(p.Title), debugAttr, html.EscapeString(p.Title), linkFilters,
-		locationService, html.EscapeString(p.Android.Package))
+		html.EscapeString(p.Android.Package), locationService)
 }
 
 func ensureKeystore(tc *androidToolchain, path, pass, alias, keyPass string, verbose bool) error {

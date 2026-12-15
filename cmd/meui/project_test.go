@@ -96,6 +96,37 @@ func TestAPKManifest(t *testing.T) {
 	if strings.Count(m, "android.permission.INTERNET") != 1 {
 		t.Fatal("default permissions were not deduplicated")
 	}
+	// Play-compliance pins (arg-alignment regression guard): the
+	// FileProvider authorities must carry the package, the location
+	// FGS is opt-in only, GLES is 3.0, predictive back is on, and a
+	// launcher icon is referenced.
+	for _, want := range []string{
+		`android:authorities="com.example.my_app.meui.fileprovider"`,
+		`android:icon="@mipmap/ic_launcher"`,
+		`android:glEsVersion="0x00030000"`,
+		`android:enableOnBackInvokedCallback="true"`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("manifest missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{
+		`FOREGROUND_SERVICE`, `MeuiLocationService`, `=".meui.fileprovider"`,
+		`com.example.my_app    </application>`, `enableOnBackInvokedCallback="false"`,
+		`0x00020000`,
+	} {
+		if strings.Contains(m, unwanted) {
+			t.Errorf("manifest must not contain %q", unwanted)
+		}
+	}
+	// Opt-in location turns the FGS permission + service on.
+	p.Android.Permissions = []string{"android.permission.ACCESS_FINE_LOCATION"}
+	m2 := apkManifest(p, "1.2.3", 7, false)
+	for _, want := range []string{"MeuiLocationService"} {
+		if !strings.Contains(m2, want) {
+			t.Errorf("location manifest missing %q", want)
+		}
+	}
 }
 
 func TestVersionHelpers(t *testing.T) {

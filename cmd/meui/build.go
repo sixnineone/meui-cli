@@ -323,5 +323,45 @@ func cmdDoctor(args []string) error {
 	if _, err := os.Stat(tc.DebugKeystore()); err != nil {
 		fmt.Printf("           debug keystore: missing (meui apk will create it)\n")
 	}
+	// 16 KB alignment of the prebuilt SDL libraries (Play requires
+	// 0x4000 LOAD alignment for targetSdk 35+).
+	for _, abi := range []string{"arm64-v8a", "x86_64"} {
+		lib := filepath.Join(tc.SDL, "build-android-"+abi, "libSDL3.so")
+		if _, err := os.Stat(lib); err != nil {
+			fmt.Printf("           sdl %s: libSDL3.so missing (build SDL3 android-%s first)\n", abi, abi)
+			continue
+		}
+		if align, err := minLOADAlignment(tc, lib); err != nil {
+			fmt.Printf("           sdl %s: alignment UNKNOWN (%v)\n", abi, err)
+		} else if align >= 0x4000 {
+			fmt.Printf("           sdl %s: 16KB alignment OK (%#x)\n", abi, align)
+		} else {
+			fmt.Printf("           sdl %s: 16KB alignment FAIL (%#x < 0x4000) — rebuild with -Wl,-z,max-page-size=16384\n", abi, align)
+		}
+	}
+	// Release signing configuration (doctor only reports; -release enforces).
+	relKS := os.Getenv("MEUI_RELEASE_KEYSTORE")
+	switch {
+	case relKS != "":
+		if _, err := os.Stat(relKS); err == nil {
+			fmt.Printf("           release key: %s (MEUI_RELEASE_KEYSTORE set)%s\n", relKS, releasePassNote())
+		} else {
+			fmt.Printf("           release key: %s MISSING (MEUI_RELEASE_KEYSTORE set but file not found)\n", relKS)
+		}
+	default:
+		fmt.Printf("           release key: not configured (set MEUI_RELEASE_KEYSTORE + MEUI_RELEASE_KS_PASS for Play builds)\n")
+	}
 	return nil
+}
+
+// releasePassNote flags missing/weak release passwords for doctor.
+func releasePassNote() string {
+	pass := os.Getenv("MEUI_RELEASE_KS_PASS")
+	if pass == "" {
+		return " — WARNING: MEUI_RELEASE_KS_PASS unset"
+	}
+	if pass == "android" {
+		return " — WARNING: debug-default password"
+	}
+	return ""
 }

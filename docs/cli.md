@@ -262,3 +262,23 @@ INTERNET/CAMERA and other declared permissions still require the usual
 Play Console duties: a privacy policy URL, Data-safety declarations, and
 Play App Signing enrolment at first upload. The pipeline produces
 compliant artifacts; the declarations are yours.
+
+### Doctor checks for release readiness
+
+`meui doctor` (with the Android toolchain resolvable) also reports:
+
+- Per-ABI SDL library 16 KB alignment (`OK (0x4000)` / `FAIL`), with the
+  rebuild flag to fix it;
+- Release-key configuration status (`MEUI_RELEASE_KEYSTORE` set/missing,
+  missing or debug-default password warnings).
+
+### Multi-ABI bundles & custom icons
+
+`meui apk -release -aab --abi arm64-v8a,x86_64` emits **one** `.aab`
+containing every built ABI (`base/lib/arm64-v8a/…`, `base/lib/x86_64/…`)
+plus the per-ABI debug/release APKs. Upload that single bundle to Play.
+
+A custom launcher icon is staged from `android.icon` in `meui.json` — a
+`res/`-shaped directory (e.g. `res-icon/mipmap-anydpi-v26/ic_launcher.xml`
+plus the drawables it references) relative to the project root. When
+unset, the CLI's default adaptive icon is used.

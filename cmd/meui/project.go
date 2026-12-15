@@ -46,6 +46,9 @@ type AndroidConfig struct {
 	TargetSDK   int      `json:"targetSdk,omitempty"`
 	ABIs        []string `json:"abis,omitempty"`
 	Permissions []string `json:"permissions,omitempty"`
+	// VersionCode is the Android versionCode (monotonic per release).
+	// Defaults to 1; bump it in meui.json for every Play upload.
+	VersionCode int `json:"versionCode,omitempty"`
 	// Links are app link authorities: "myapp://" for a custom scheme or
 	// "https://example.com" for a verified web link.
 	Links []string `json:"links,omitempty"`
@@ -121,6 +124,9 @@ func (c *Config) normalize(root string) error {
 	}
 	if c.Android.Package == "" {
 		c.Android.Package = "com.example." + strings.ReplaceAll(slug(c.Name), "-", "_")
+	}
+	if c.Android.VersionCode == 0 {
+		c.Android.VersionCode = 1
 	}
 	if c.Android.MinSDK == 0 {
 		c.Android.MinSDK = 26

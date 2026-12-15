@@ -2,7 +2,10 @@
 
 `meui` is the lifecycle tool for MeUI applications: create a project, run it,
 build a desktop binary, bundle its assets, package Linux/Windows/macOS
-artifacts and package an Android APK.
+artifacts and package Android APKs and Play-ready App Bundles (.aab).
+
+See [`docs/cli.md`](docs/cli.md) for the full user guide, including the
+Google Play release setup (upload key, `-release -aab`, 16 KB alignment).
 
 ```sh
 go install github.com/sixnineone/meui-cli/cmd/meui@latest
@@ -19,7 +22,7 @@ meui help
 | `meui build` | build a desktop binary into `dist/` |
 | `meui bundle` | zip the asset directory into `dist/` with a checksum manifest |
 | `meui package` | Linux tar/deb/rpm/AppDir/AppImage; Windows `.zip`; macOS `.app` |
-| `meui apk` | package an Android APK (no Gradle) |
+| `meui apk` | package an Android APK; `-release -aab` for a Play-ready signed bundle (no Gradle) |
 | `meui doctor` | check Go, project config and the Android toolchain |
 | `meui info` | print the resolved project configuration |
 | `meui clean` | remove `dist/` and Android work files |
@@ -120,10 +123,16 @@ RPM generation uses [`github.com/google/rpmpack`](https://github.com/google/rpmp
 -sdl <dir>                SDL3 source tree
 -java <dir|javac>         JDK home or javac
 -build-tools <dir>        build-tools directory
--debug[=false]            mark the APK debuggable (default true)
+-debug[=false]            mark the APK debuggable (default true; auto-off
+                         with -release or an explicit release keystore)
 -keep                     keep the intermediate Android work directory
 -v                        print external commands
 -keystore / -ks-pass / -key-alias / -key-pass
+                         signing key (defaults: debug keystore / "android")
+-release                  release build: not debuggable, refuses the debug
+                         keystore and debug passwords
+-aab                      also emit a signed .aab (Play upload format)
+-bundletool <jar>         bundletool jar (default $BUNDLETOOL_JAR)
 ```
 
 ## Android prerequisites
@@ -150,9 +159,20 @@ meui doctor
 meui apk --abi arm64-v8a
 ```
 
-The first build creates `~/.android/debug.keystore` if it does not exist. A
-release keystore can be supplied with `-keystore`, `-ks-pass`, `-key-alias` and
-`-key-pass`.
+The first debug build creates `~/.android/debug.keystore` if it does not
+exist. For Google Play, generate a release upload key once, point the CLI
+at it via `MEUI_RELEASE_KEYSTORE` / `MEUI_RELEASE_KS_PASS` /
+`MEUI_RELEASE_ALIAS` (or the `-keystore` flags), bump `android.versionCode`
+in `meui.json`, and run:
+
+```sh
+meui apk -release -aab --abi arm64-v8a
+```
+
+`-release` refuses the debug keystore and debug passwords, and the build
+enforces 16 KB page-size alignment on the native libraries. Full setup —
+keystore generation, bundletool, manifest guarantees and the SDL rebuild
+flag — is in [`docs/cli.md`](docs/cli.md).
 
 ## Templates
 

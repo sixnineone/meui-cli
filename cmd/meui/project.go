@@ -46,6 +46,10 @@ type AndroidConfig struct {
 	TargetSDK   int      `json:"targetSdk,omitempty"`
 	ABIs        []string `json:"abis,omitempty"`
 	Permissions []string `json:"permissions,omitempty"`
+	// Icon is an optional res/ directory (relative to the project
+	// root) holding launcher icon resources (mipmap-anydpi-v26/
+	// ic_launcher.xml + drawables). Empty uses the CLI default icon.
+	Icon string `json:"icon,omitempty"`
 	// VersionCode is the Android versionCode (monotonic per release).
 	// Defaults to 1; bump it in meui.json for every Play upload.
 	VersionCode int `json:"versionCode,omitempty"`

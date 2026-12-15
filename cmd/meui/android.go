@@ -377,6 +377,10 @@ func cmdAPK(args []string) error {
 		return err
 	}
 
+	var results []apkBuildResult
+	var abiLibDirs []string
+	var abiNames []string
+	keepWork := *keep || *aab // AAB assembly needs every ABI's staged libs
 	for i, target := range chosen {
 		fmt.Printf("== Android %s\n", target.Name)
 		oneOut := outPath
@@ -384,39 +388,71 @@ func cmdAPK(args []string) error {
 			oneOut = strings.TrimSuffix(outPath, ".apk") + "-" + target.Name + ".apk"
 		}
 		work := filepath.Join(p.OutputPath(), "android-"+target.Name)
-		if !*keep {
+		if !keepWork {
 			os.RemoveAll(work)
 		}
-		if err := buildAPK(p, tc, target, work, oneOut, *debug, *verbose,
-			*ks, *ksPass, *keyAlias, *keyPass, *aab, *bundletool); err != nil {
+		res, err := buildAPK(p, tc, target, work, oneOut, *debug, *verbose,
+			*ks, *ksPass, *keyAlias, *keyPass)
+		if err != nil {
 			return err
 		}
-		if !*keep {
+		results = append(results, res)
+		abiLibDirs = append(abiLibDirs, res.libDir)
+		abiNames = append(abiNames, target.Name)
+		if !keepWork {
 			os.RemoveAll(work)
 		}
 		if i == len(chosen)-1 || len(chosen) > 1 {
 			fmt.Printf("APK: %s\n", oneOut)
 		}
 	}
+	if *aab && len(results) > 0 {
+		// One bundle for every ABI built (base module with
+		// lib/<abi1>/ + lib/<abi2>/…), signed with the same key.
+		aabOut := strings.TrimSuffix(outPath, ".apk") + ".aab"
+		last := results[len(results)-1]
+		work := filepath.Join(p.OutputPath(), "aab")
+		if err := buildAAB(tc, work, last.manifestPath, last.resDir, last.dexFile, abiLibDirs, abiNames, aabOut,
+			p.Android.MinSDK, p.Android.TargetSDK, *ks, *ksPass, *keyAlias, *keyPass, *bundletool, *verbose); err != nil {
+			return fmt.Errorf("aab: %w", err)
+		}
+		if st, err := os.Stat(aabOut); err == nil {
+			fmt.Printf("  %s (%s)\n", aabOut, humanSize(st.Size()))
+		}
+		if !*keep {
+			for _, t := range chosen {
+				os.RemoveAll(filepath.Join(p.OutputPath(), "android-"+t.Name))
+			}
+			os.RemoveAll(work)
+		}
+	}
 	return nil
 }
 
+// apkBuildResult carries the staged artifacts the AAB assembler needs.
+type apkBuildResult struct {
+	libDir       string
+	manifestPath string
+	resDir       string
+	dexFile      string
+}
+
 func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out string, debug, verbose bool,
-	ks, ksPass, keyAlias, keyPass string, wantAAB bool, bundletoolPath string) error {
+	ks, ksPass, keyAlias, keyPass string) (apkBuildResult, error) {
 	classes := filepath.Join(work, "classes")
 	dex := filepath.Join(work, "dex")
 	apkDir := filepath.Join(work, "apk")
 	libDir := filepath.Join(apkDir, "lib", target.Name)
 	for _, dir := range []string{classes, dex, apkDir, libDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
+			return apkBuildResult{}, err
 		}
 	}
 
 	// 1. SDL + meui-android Java -> .class files.
 	meuiAndroid, err := goModuleDir(p.Root, "github.com/sixnineone/meui-android")
 	if err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 	var sources []string
 	for _, root := range []string{
@@ -433,17 +469,17 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("collect Java sources: %w", err)
+			return apkBuildResult{}, fmt.Errorf("collect Java sources: %w", err)
 		}
 	}
 	sort.Strings(sources)
 	if len(sources) == 0 {
-		return errors.New("no Java sources found for SDL/meui-android")
+		return apkBuildResult{}, errors.New("no Java sources found for SDL/meui-android")
 	}
 	srcList := filepath.Join(work, "sources.txt")
 	f, err := os.Create(srcList)
 	if err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 	for _, src := range sources {
 		fmt.Fprintln(f, src)
@@ -451,7 +487,7 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 	f.Close()
 	if err := run(work, verbose, tc.Javac, "-source", "8", "-target", "8", "-nowarn",
 		"-classpath", tc.AndroidJar, "-d", classes, "@"+srcList); err != nil {
-		return fmt.Errorf("javac: %w", err)
+		return apkBuildResult{}, fmt.Errorf("javac: %w", err)
 	}
 
 	// 2. classes -> classes.dex.
@@ -465,20 +501,20 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 		}
 		return nil
 	}); err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 	if len(classFiles) == 0 {
-		return errors.New("javac produced no classes")
+		return apkBuildResult{}, errors.New("javac produced no classes")
 	}
 	d8Args := append([]string{"--lib", tc.AndroidJar, "--min-api", "24", "--output", dex}, classFiles...)
 	if err := run(work, verbose, filepath.Join(tc.BuildTools, "d8"), d8Args...); err != nil {
-		return fmt.Errorf("d8: %w", err)
+		return apkBuildResult{}, fmt.Errorf("d8: %w", err)
 	}
 
 	// 3. Go app -> libmain.so.
 	cc, err := findClang(tc.NDK, target.Triple)
 	if err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 	libmain := filepath.Join(libDir, "libmain.so")
 	// External linking so the NDK linker honours
@@ -490,23 +526,23 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 		"-o", libmain, "."}
 	env := append(os.Environ(), "CGO_ENABLED=1", "GOOS=android", "GOARCH="+target.GOARCH, "CC="+cc, "GOWORK=off")
 	if err := runEnv(p.Root, verbose, env, "go", goArgs...); err != nil {
-		return fmt.Errorf("go build android: %w", err)
+		return apkBuildResult{}, fmt.Errorf("go build android: %w", err)
 	}
 
 	// 4. SDL3 native library.
 	sdlLib := filepath.Join(tc.SDL, "build-android-"+target.Name, "libSDL3.so")
 	if !fileExists(sdlLib) {
-		return fmt.Errorf("SDL3 library missing: %s (build SDL3's android-%s target first)", sdlLib, target.Name)
+		return apkBuildResult{}, fmt.Errorf("SDL3 library missing: %s (build SDL3's android-%s target first)", sdlLib, target.Name)
 	}
 	if err := copyFile(sdlLib, filepath.Join(libDir, "libSDL3.so")); err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 
 	if err := assert16KBPageAligned(tc, libmain); err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 	if err := assert16KBPageAligned(tc, sdlLib); err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 
 	// Launcher icon (adaptive): a simple geometric mark on a solid
@@ -514,6 +550,15 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 	// later; the CLI default keeps listings valid out of the box.
 	resDir := filepath.Join(apkDir, "res")
 	writeAdaptiveIcon(resDir)
+	if p.Android.Icon != "" {
+		iconDir := p.Android.Icon
+		if !filepath.IsAbs(iconDir) {
+			iconDir = filepath.Join(p.Root, iconDir)
+		}
+		if err := copyDir(iconDir, resDir); err != nil {
+			return apkBuildResult{}, fmt.Errorf("stage custom icon %s: %w", iconDir, err)
+		}
+	}
 
 	// 5. Manifest + classes.dex in the APK staging tree.
 	versionName := p.Version
@@ -524,66 +569,56 @@ func buildAPK(p *Project, tc *androidToolchain, target abiTarget, work, out stri
 	manifest := apkManifest(p, versionName, versionCode, debug)
 	manifestPath := filepath.Join(apkDir, "AndroidManifest.xml")
 	if err := os.WriteFile(manifestPath, []byte(manifest), 0o644); err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 	dexFile := filepath.Join(dex, "classes.dex")
 	if !fileExists(dexFile) {
-		return fmt.Errorf("d8 did not produce %s", dexFile)
+		return apkBuildResult{}, fmt.Errorf("d8 did not produce %s", dexFile)
 	}
 	if err := copyFile(dexFile, filepath.Join(apkDir, "classes.dex")); err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 
 	// 6. package, align, sign.
 	unsigned := filepath.Join(apkDir, "unsigned.apk")
 	if err := run(apkDir, verbose, filepath.Join(tc.BuildTools, "aapt"),
 		"package", "-f", "-M", manifestPath, "-S", resDir, "-I", tc.AndroidJar, "-F", unsigned); err != nil {
-		return fmt.Errorf("aapt package: %w", err)
+		return apkBuildResult{}, fmt.Errorf("aapt package: %w", err)
 	}
 	if err := run(apkDir, verbose, filepath.Join(tc.BuildTools, "aapt"),
 		"add", unsigned, "classes.dex", "lib/"+target.Name+"/libmain.so", "lib/"+target.Name+"/libSDL3.so"); err != nil {
-		return fmt.Errorf("aapt add: %w", err)
+		return apkBuildResult{}, fmt.Errorf("aapt add: %w", err)
 	}
 	aligned := filepath.Join(apkDir, "aligned.apk")
 	if err := run(apkDir, verbose, filepath.Join(tc.BuildTools, "zipalign"),
 		"-p", "-f", "4", unsigned, aligned); err != nil {
-		return fmt.Errorf("zipalign: %w", err)
+		return apkBuildResult{}, fmt.Errorf("zipalign: %w", err)
 	}
 
 	if ks == "" {
 		ks = tc.DebugKeystore()
 	}
 	if err := ensureKeystore(tc, ks, ksPass, keyAlias, keyPass, verbose); err != nil {
-		return err
+		return apkBuildResult{}, err
 	}
 	signArgs := []string{"sign", "--ks", ks, "--ks-pass", "pass:" + ksPass,
 		"--ks-key-alias", keyAlias, "--key-pass", "pass:" + keyPass,
 		"--v4-signing-enabled", "false", "--out", out, aligned}
 	if err := run(work, verbose, filepath.Join(tc.BuildTools, "apksigner"), signArgs...); err != nil {
-		return fmt.Errorf("apksigner: %w", err)
+		return apkBuildResult{}, fmt.Errorf("apksigner: %w", err)
 	}
 	if st, err := os.Stat(out); err == nil {
 		fmt.Printf("  %s (%s)\n", out, humanSize(st.Size()))
 	}
 
-	if wantAAB {
-		aabOut := strings.TrimSuffix(out, ".apk") + ".aab"
-		if err := buildAAB(tc, work, manifestPath, resDir, dexFile, libDir, aabOut, target,
-			p.Android.MinSDK, p.Android.TargetSDK, ks, ksPass, keyAlias, keyPass, bundletoolPath, verbose); err != nil {
-			return fmt.Errorf("aab: %w", err)
-		}
-		if st, err := os.Stat(aabOut); err == nil {
-			fmt.Printf("  %s (%s)\n", aabOut, humanSize(st.Size()))
-		}
-	}
-	return nil
+	return apkBuildResult{libDir: libDir, manifestPath: manifestPath, resDir: resDir, dexFile: dexFile}, nil
 }
 
 // buildAAB assembles a signed .aab from the aligned (unsigned) APK:
 // the module zip layout bundletool expects is
 // manifest/AndroidManifest.xml (binary), dex/classes.dex, lib/<abi>/*.so,
 // res/... — extracted from the aligned APK and re-zipped.
-func buildAAB(tc *androidToolchain, work, manifestPath, resDir, dexFile, libDir, aabOut string, target abiTarget,
+func buildAAB(tc *androidToolchain, work, manifestPath, resDir, dexFile string, libDirs, abiNames []string, aabOut string,
 	minSdk, targetSdk int, ks, ksPass, keyAlias, keyPass, bundletoolPath string, verbose bool) error {
 	jar := bundletoolPath
 	if jar == "" {
@@ -591,6 +626,9 @@ func buildAAB(tc *androidToolchain, work, manifestPath, resDir, dexFile, libDir,
 	}
 	if jar == "" || !fileExists(jar) {
 		return fmt.Errorf("bundletool jar not found (-bundletool or $BUNDLETOOL_JAR); download bundletool-all from https://github.com/google/bundletool/releases")
+	}
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return err
 	}
 	aapt2 := filepath.Join(tc.BuildTools, "aapt2")
 	// 1. Compile + link resources in proto format (bundletool requires
@@ -608,7 +646,7 @@ func buildAAB(tc *androidToolchain, work, manifestPath, resDir, dexFile, libDir,
 	}
 	// 2. Assemble the bundle module zip from the proto APK.
 	modDir := filepath.Join(work, "aab-module")
-	for _, d := range []string{"manifest", "dex", "lib/" + target.Name, "res"} {
+	for _, d := range []string{"manifest", "dex", "res"} {
 		if err := os.MkdirAll(filepath.Join(modDir, d), 0o755); err != nil {
 			return err
 		}
@@ -663,13 +701,22 @@ func buildAAB(tc *androidToolchain, work, manifestPath, resDir, dexFile, libDir,
 			}
 		}
 	}
-	for _, src := range []struct{ from, to string }{
-		{dexFile, filepath.Join(modDir, "dex", "classes.dex")},
-		{filepath.Join(libDir, "libmain.so"), filepath.Join(modDir, "lib", target.Name, "libmain.so")},
-		{filepath.Join(libDir, "libSDL3.so"), filepath.Join(modDir, "lib", target.Name, "libSDL3.so")},
-	} {
+	type libCopy struct{ from, to string }
+	var copies []libCopy
+	copies = append(copies, libCopy{dexFile, filepath.Join(modDir, "dex", "classes.dex")})
+	for i, libDir := range libDirs {
+		abi := abiNames[i]
+		copies = append(copies,
+			libCopy{filepath.Join(libDir, "libmain.so"), filepath.Join(modDir, "lib", abi, "libmain.so")},
+			libCopy{filepath.Join(libDir, "libSDL3.so"), filepath.Join(modDir, "lib", abi, "libSDL3.so")},
+		)
+	}
+	for _, src := range copies {
 		b, err := os.ReadFile(src.from)
 		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(src.to), 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(src.to, b, 0o644); err != nil {
@@ -954,6 +1001,30 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
+// copyDir recursively copies src into dst (regular files only).
+func copyDir(src, dst string) error {
+	if !dirExists(src) {
+		return fmt.Errorf("icon directory not found: %s", src)
+	}
+	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return copyFile(path, target)
+	})
+}
+
 func dirExists(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.IsDir()
@@ -961,29 +1032,41 @@ func dirExists(path string) bool {
 
 // assert16KBPageAligned fails the build unless every LOAD segment of
 // the library has p_align >= 0x4000 (16 KB page size requirement).
-func assert16KBPageAligned(tc *androidToolchain, lib string) error {
+// minLOADAlignment returns the smallest LOAD segment alignment in
+// lib (0 when no LOAD segments parse).
+func minLOADAlignment(tc *androidToolchain, lib string) (int64, error) {
 	readelf := filepath.Join(tc.NDK, "toolchains", "llvm", "prebuilt")
 	matches, _ := filepath.Glob(filepath.Join(readelf, "*", "bin", "llvm-readelf"))
 	if len(matches) == 0 {
-		return fmt.Errorf("llvm-readelf not found under NDK %s (cannot verify 16 KB alignment)", tc.NDK)
+		return 0, fmt.Errorf("llvm-readelf not found under NDK %s (cannot verify 16 KB alignment)", tc.NDK)
 	}
 	out, err := exec.Command(matches[0], "-l", lib).Output()
 	if err != nil {
-		return fmt.Errorf("llvm-readelf %s: %w", lib, err)
+		return 0, fmt.Errorf("llvm-readelf %s: %w", lib, err)
 	}
-	seen := false
+	var minAlign int64 = -1
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) >= 8 && f[0] == "LOAD" {
-			seen = true
 			align, perr := strconv.ParseInt(f[len(f)-1], 0, 64)
-			if perr == nil && align < 0x4000 {
-				return fmt.Errorf("%s: LOAD segment alignment %#x < 0x4000 (16 KB page size); link with -Wl,-z,max-page-size=16384", lib, align)
+			if perr == nil && (minAlign < 0 || align < minAlign) {
+				minAlign = align
 			}
 		}
 	}
-	if !seen {
-		return fmt.Errorf("%s: no LOAD segments found by llvm-readelf", lib)
+	if minAlign < 0 {
+		return 0, fmt.Errorf("%s: no LOAD segments found by llvm-readelf", lib)
+	}
+	return minAlign, nil
+}
+
+func assert16KBPageAligned(tc *androidToolchain, lib string) error {
+	align, err := minLOADAlignment(tc, lib)
+	if err != nil {
+		return err
+	}
+	if align < 0x4000 {
+		return fmt.Errorf("%s: LOAD segment alignment %#x < 0x4000 (16 KB page size); link with -Wl,-z,max-page-size=16384", lib, align)
 	}
 	return nil
 }

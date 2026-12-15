@@ -160,10 +160,22 @@ meui apk --abi arm64-v8a
 ```
 
 The first debug build creates `~/.android/debug.keystore` if it does not
-exist. For Google Play, generate a release upload key once, point the CLI
-at it via `MEUI_RELEASE_KEYSTORE` / `MEUI_RELEASE_KS_PASS` /
-`MEUI_RELEASE_ALIAS` (or the `-keystore` flags), bump `android.versionCode`
-in `meui.json`, and run:
+exist. For Google Play, one-time setup — generate your upload key and
+point the CLI at it:
+
+```sh
+# One-time: upload key — keep this backed up, it's your app's identity
+keytool -genkeypair -keystore release.keystore -alias myapp \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=Your Name,O=You,C=ZA"
+
+export MEUI_RELEASE_KEYSTORE=$PWD/release.keystore
+export MEUI_RELEASE_KS_PASS='…'        # keystore password
+export MEUI_RELEASE_ALIAS=myapp        # key alias (optional)
+export BUNDLETOOL_JAR=/path/to/bundletool-all-1.18.1.jar   # google/bundletool releases, one-time download
+```
+
+Then bump `android.versionCode` in `meui.json` and run:
 
 ```sh
 meui apk -release -aab --abi arm64-v8a

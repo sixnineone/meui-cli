@@ -176,16 +176,16 @@ emulator/device testing, rejected by Play. First run creates
 One-time setup:
 
 ```sh
-# 1. Upload key — BACK THIS UP. Losing it means losing your app's identity.
+# One-time: upload key — keep this backed up, it's your app's identity
 keytool -genkeypair -keystore release.keystore -alias myapp \
   -keyalg RSA -keysize 2048 -validity 10000 \
   -dname "CN=Your Name,O=You,C=ZA"
 
-# 2. Point the CLI at it (any one of env or flags; env persists nicely)
+# Point the CLI at it (flags work too: -keystore/-ks-pass/-key-alias).
 export MEUI_RELEASE_KEYSTORE=$PWD/release.keystore
-export MEUI_RELEASE_KS_PASS='…'     # keystore password
-export MEUI_RELEASE_ALIAS=myapp     # key alias (optional)
-export BUNDLETOOL_JAR=/path/to/bundletool-all-1.18.1.jar
+export MEUI_RELEASE_KS_PASS='…'        # keystore password
+export MEUI_RELEASE_ALIAS=myapp        # key alias (optional)
+export BUNDLETOOL_JAR=/path/to/bundletool-all-1.18.1.jar   # google/bundletool releases, one-time download
 ```
 
 Download bundletool once from
